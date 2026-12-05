@@ -12,7 +12,7 @@ Launch a bubblewrap sandbox for a coding agent.
 
 Arguments:
   WORKSPACE        Existing directory to use as workspace, or name of a
-                   new workspace under ~/.sandboxes/ (default: default)
+                   new workspace under ~/.sandboxes/ (default: current directory)
   --gpu            Passthrough GPU devices (NVIDIA / DRM) into sandbox
   --ro PATH        Mount PATH read-only at the same path (repeatable)
   --rw PATH        Mount PATH read-write at the same path (repeatable)
@@ -33,7 +33,7 @@ Arguments:
   COMMAND          Command to run inside the sandbox
 
 Examples:
-  catbox                              # Use ~/.sandboxes/default
+  catbox                              # Use the current directory
   catbox myproject                    # Use ~/.sandboxes/myproject
   catbox /path/to/existing/dir        # Use /path/to/existing/dir
   catbox -- python script.py          # Run a command
@@ -46,7 +46,7 @@ EOF
 }
 
 # --- Configuration ---
-WORKSPACE_INPUT="default"
+WORKSPACE_INPUT="."
 GPU_ENABLED=false
 DRY_RUN=false
 NO_NET=false
