@@ -59,7 +59,7 @@ run --dry-run --gpu "$TMP"
 ok "gpu flag accepted" test $RC -eq 0
 
 run --dry-run newws_test-1
-ok "named workspace mounted at ~/workspace" has "$HOME/workspace"
+ok "named workspace mounted at same path" has "--bind $HOME/.sandboxes/newws_test-1 $HOME/.sandboxes/newws_test-1"
 ok "dry-run does not create workspace" test ! -e "$HOME/.sandboxes/newws_test-1"
 
 # --- extra paths ---
@@ -161,7 +161,6 @@ ok "docker + rw allowed" test $RC -eq 0
 
 run --dry-run named-docker-ws --docker
 ok "named workspace at real path with docker" has "--bind $HOME/.sandboxes/named-docker-ws $HOME/.sandboxes/named-docker-ws"
-ok "no ~/workspace with docker" hasnt "$HOME/workspace"
 unset XDG_RUNTIME_DIR CATBOX_ROOTFUL_DOCKER_SOCK
 
 echo "passed: $PASS, failed: $FAIL"

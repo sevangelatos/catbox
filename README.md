@@ -14,11 +14,11 @@ catbox [WORKSPACE] [--gpu] [--ro PATH]... [--rw PATH]... [--no-net] [--forward P
 
 | Mode | Example | Description |
 |------|---------|-------------|
-| Interactive | `catbox` | Launch interactive bash in `~/.sandboxes/default` |
+| Interactive | `catbox` | Launch interactive bash in the current directory |
 | Named workspace | `catbox myproject` | Launch in `~/.sandboxes/myproject` |
 | Existing directory | `catbox /path/to/dir` | Launch in any existing directory |
-| Run a command | `catbox -- python script.py` | Run a command in the default workspace |
-| Run in named workspace | `catbox dev -- python script.py` | Run a command in `./sandboxes/dev` |
+| Run a command | `catbox -- python script.py` | Run a command in the current directory |
+| Run in named workspace | `catbox dev -- python script.py` | Run a command in `~/.sandboxes/dev` |
 | GPU Support | `catbox --gpu` | Passthrough GPU devices (NVIDIA / DRM) |
 | Extra paths | `catbox --ro ~/data --rw /srv/out` | Mount extra paths read-only / read-write at the same path |
 | Isolated network | `catbox --no-net` | Sandbox only has its own empty loopback |
@@ -42,9 +42,9 @@ catbox [WORKSPACE] [--gpu] [--ro PATH]... [--rw PATH]... [--no-net] [--forward P
 
 ## Workspaces
 
-Without arguments, catbox uses `~/.sandboxes/default`. Pass a name to create or reuse a workspace under `~/.sandboxes/`. Pass an absolute or relative path to use an existing directory directly.
+Without arguments, catbox uses the current directory. Pass a name to create or reuse a workspace under `~/.sandboxes/`. Pass an absolute or relative path to use an existing directory directly.
 
-When using an existing directory, the absolute path is preserved inside the sandbox — the workspace appears at the same path inside and outside the sandbox. Named workspaces are mounted at `~/workspace`.
+The workspace always appears at the same path inside and outside the sandbox.
 
 Workspace names must be alphanumeric (dashes and underscores allowed).
 
@@ -88,7 +88,7 @@ Details:
 
 - Your user needs access to the socket (the `docker` group for the rootful daemon).
 - `~/.docker` is not mounted, so registry credentials and contexts stay out of the sandbox.
-- `docker run -v` paths are resolved by the host daemon. A named workspace is therefore mounted at its real host path (`~/.sandboxes/NAME`) instead of `~/workspace`, so `-v "$PWD:/w"` works.
+- `docker run -v` paths are resolved by the host daemon. The workspace is mounted at its real path, so `-v "$PWD:/w"` works.
 - Incompatible with `--no-net`/`--forward` (containers have full network access) and with `--ro` (a container can mount the path read-write). catbox exits with an error.
 
 ## Environment
@@ -98,7 +98,7 @@ Inside the sandbox:
 - `HOME` — your real home path (backed by tmpfs + selective binds)
 - `USER` / `LOGNAME` — your real username
 - `PATH` — includes `~/.local/bin` and the detected `pi-node` bin directory
-- Working directory — the workspace (preserves absolute path for existing directories, `~/workspace` for named workspaces)
+- Working directory — the workspace, at the same path as on the host
 
 ## Tests
 
