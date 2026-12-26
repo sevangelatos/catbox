@@ -348,7 +348,7 @@ BWRAP_ARGS=(
     --setenv HOME "$REAL_HOME"
     --setenv USER "$REAL_USER"
     --setenv LOGNAME "$REAL_USER"
-    --setenv PATH "$REAL_HOME/.local/bin${PI_NODE_BIN:+:$PI_NODE_BIN}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    --setenv PATH "$REAL_HOME/.local/bin${PI_NODE_BIN:+:$PI_NODE_BIN}:${PATH}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     --chdir "$WORKSPACE"
 )
 
