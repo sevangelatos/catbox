@@ -8,6 +8,9 @@ FAIL=0
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# Keep the tests independent of the host display environment.
+unset WAYLAND_DISPLAY XDG_RUNTIME_DIR
+
 # ok NAME CONDITION-COMMAND...
 ok() {
     local name="$1"; shift
@@ -23,6 +26,7 @@ run() {
 has()  { [[ "$OUT" == *"$1"* ]]; }
 hasnt(){ [[ "$OUT" != *"$1"* ]]; }
 errhas(){ [[ "$ERR" == *"$1"* ]]; }
+has_after_run() { [[ "${OUT#*--tmpfs /run}" == *"$1"* ]]; }
 
 # --- basics ---
 run --dry-run "$TMP"
@@ -124,6 +128,35 @@ run --dry-run "$TMP/ws" --ro "$TMP/ws"
 ok "workspace overlap fails" test $RC -ne 0
 run --dry-run "$TMP/ws" --ro "$TMP/ro" --rw "$TMP/rolink"
 ok "duplicate extra path fails" test $RC -ne 0
+
+# --- wayland (exposed by default when WAYLAND_DISPLAY is set) ---
+WLDIR="$TMP/wlxdg"
+mkdir -p "$WLDIR" "$TMP/wlws"
+python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$WLDIR/wayland-0"
+
+export XDG_RUNTIME_DIR="$WLDIR" WAYLAND_DISPLAY=wayland-0
+run --dry-run "$TMP/wlws"
+ok "wayland socket bound by default" has "--ro-bind $WLDIR/wayland-0 $WLDIR/wayland-0"
+ok "wayland socket bound after --tmpfs /run" has_after_run "--ro-bind $WLDIR/wayland-0 $WLDIR/wayland-0"
+
+WAYLAND_DISPLAY="$WLDIR/wayland-0"
+run --dry-run "$TMP/wlws"
+ok "absolute WAYLAND_DISPLAY bound" has "--ro-bind $WLDIR/wayland-0 $WLDIR/wayland-0"
+
+WAYLAND_DISPLAY=wayland-missing
+run --dry-run "$TMP/wlws"
+ok "missing wayland socket not bound" hasnt "wayland-missing"
+ok "missing wayland socket warns" errhas "Wayland socket is not accessible"
+
+unset WAYLAND_DISPLAY XDG_RUNTIME_DIR
+export WAYLAND_DISPLAY=wayland-0
+run --dry-run "$TMP/wlws"
+ok "missing XDG_RUNTIME_DIR warns" errhas "Wayland socket is not accessible"
+ok "missing XDG_RUNTIME_DIR not bound" hasnt "wayland-0"
+
+unset WAYLAND_DISPLAY XDG_RUNTIME_DIR
+run --dry-run "$TMP/wlws"
+ok "no wayland bind without WAYLAND_DISPLAY" hasnt "wayland-0"
 
 # --- network ---
 run --dry-run "$TMP/ws" --no-net

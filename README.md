@@ -40,6 +40,7 @@ catbox [WORKSPACE] [--gpu] [--kvm] [--ro PATH]... [--rw PATH]... [--no-net] [--f
   - `.pi`, `.local`, `.npm`, `.opencode`, `.config/opencode`, `.cache/opencode` (directories)
 - **Temporary directories** — `/tmp`, `/var/tmp`, `/run` are tmpfs
 - **Network** — shared with the host by default; `--no-net` / `--forward` isolate it (see below)
+- **Wayland** — the compositor socket is exposed read-only when `WAYLAND_DISPLAY` is set (see below)
 
 ## Workspaces
 
@@ -103,6 +104,17 @@ Details:
 - Requires host KVM support (virtualization enabled in CPU/BIOS and the `kvm` module loaded); catbox exits with an error if `/dev/kvm` is missing.
 - Your user needs read/write access to `/dev/kvm`. Note that `--unshare-user` maps only your primary UID/GID inside the sandbox, so supplementary groups such as `kvm` are not carried through: a `/dev/kvm` restricted to `root:kvm` is not accessible inside the sandbox unless a udev rule makes it world-writable or the device allows your mapped GID.
 - Consider CPU/memory limits: the sandbox sets none, so a single process can spawn many VMs and exhaust host resources.
+
+## Wayland
+
+When `WAYLAND_DISPLAY` is set on the host, catbox binds only the Wayland compositor socket into the sandbox at the same path, so GUI apps and clipboard tools (`wl-copy`, `wl-paste`) work. Clipboard transfer uses fd passing over the compositor socket, so host and sandbox apps can exchange clipboard content.
+
+Details:
+
+- If `WAYLAND_DISPLAY` is an absolute path it is used as-is; otherwise it is resolved under `$XDG_RUNTIME_DIR`.
+- Only the socket is bound (read-only). The rest of `$XDG_RUNTIME_DIR` — D-Bus session bus, PipeWire, systemd user manager, keyring — stays hidden.
+- If `WAYLAND_DISPLAY` is set but the socket is missing or inaccessible, catbox prints a warning to stderr and continues without it.
+- Exposing the socket gives the sandbox access to the host compositor (window creation, clipboard, input/pointer operations allowed by the compositor).
 
 ## Environment
 

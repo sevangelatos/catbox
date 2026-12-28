@@ -328,6 +328,24 @@ else
     NET_ARGS=(--share-net)
 fi
 
+# Expose the Wayland compositor socket when a Wayland session is active so
+# GUI apps and clipboard tools (wl-copy/wl-paste) work inside the sandbox.
+# Only the socket itself is bound; the rest of XDG_RUNTIME_DIR stays hidden.
+WAYLAND_ARGS=()
+WAYLAND_SOCKET=
+if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+    if [[ "$WAYLAND_DISPLAY" == /* ]]; then
+        WAYLAND_SOCKET="$WAYLAND_DISPLAY"
+    elif [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+        WAYLAND_SOCKET="${XDG_RUNTIME_DIR%/}/$WAYLAND_DISPLAY"
+    fi
+    if [[ -n "$WAYLAND_SOCKET" && -S "$WAYLAND_SOCKET" ]]; then
+        WAYLAND_ARGS=(--ro-bind "$WAYLAND_SOCKET" "$WAYLAND_SOCKET")
+    else
+        echo "WARNING: WAYLAND_DISPLAY is set but the Wayland socket is not accessible: ${WAYLAND_SOCKET:-<XDG_RUNTIME_DIR unset>}" >&2
+    fi
+fi
+
 # Build the bwrap command as an array
 BWRAP_ARGS=(
     --unshare-user
@@ -352,6 +370,7 @@ BWRAP_ARGS=(
     --tmpfs /run
     "${DNS_ARGS[@]}"
     "${RUN_ARGS[@]}"
+    "${WAYLAND_ARGS[@]}"
     "${DATA_BINDS[@]}"
     --proc /proc
     --dev /dev
