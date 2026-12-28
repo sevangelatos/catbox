@@ -4,7 +4,7 @@ set -euo pipefail
 # --- Help ---
 usage() {
     cat <<'EOF'
-Usage: catbox [WORKSPACE] [--gpu] [--ro PATH]... [--rw PATH]...
+Usage: catbox [WORKSPACE] [--gpu] [--kvm] [--ro PATH]... [--rw PATH]...
               [--no-net] [--forward PORT]... [--docker] [--dry-run]
               [-- COMMAND...]
 
@@ -14,6 +14,8 @@ Arguments:
   WORKSPACE        Existing directory to use as workspace, or name of a
                    new workspace under ~/.sandboxes/ (default: current directory)
   --gpu            Passthrough GPU devices (NVIDIA / DRM) into sandbox
+  --kvm            Pass /dev/kvm into sandbox (hardware virtualization;
+                   an escape in KVM/QEMU compromises the host kernel)
   --ro PATH        Mount PATH read-only at the same path (repeatable)
   --rw PATH        Mount PATH read-write at the same path (repeatable)
   --no-net         Isolate the network: the sandbox only has its own
@@ -39,6 +41,7 @@ Examples:
   catbox -- python script.py          # Run a command
   catbox dev -- python script.py      # Run a command in dev workspace
   catbox --gpu -- nvidia-smi          # Run with GPU passthrough
+  catbox --kvm -- qemu-system-x86_64   # Run a VM inside the sandbox
   catbox --ro ~/datasets --rw /srv/out  # Extra read-only / read-write paths
   catbox --forward 11434 -- pi        # Only reach host localhost:11434
   catbox --docker -- docker ps        # Use the host docker daemon
@@ -48,6 +51,7 @@ EOF
 # --- Configuration ---
 WORKSPACE_INPUT="."
 GPU_ENABLED=false
+KVM_ENABLED=false
 DRY_RUN=false
 NO_NET=false
 DOCKER_ENABLED=false
@@ -60,6 +64,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
         --gpu) GPU_ENABLED=true; shift ;;
+        --kvm) KVM_ENABLED=true; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
         --ro|--rw)
             [[ $# -ge 2 && "$2" != -- ]] || die "$1 requires a PATH argument"
@@ -101,6 +106,18 @@ else
         exit 1
     fi
     WORKSPACE="${REAL_HOME}/.sandboxes/$WORKSPACE_INPUT"
+fi
+
+# --- KVM: device availability and permissions ---
+# CATBOX_KVM_DEV exists so tests can run without a host KVM device.
+KVM_DEV="${CATBOX_KVM_DEV:-/dev/kvm}"
+KVM_ARGS=()
+if [[ "$KVM_ENABLED" == "true" ]]; then
+    [[ -e "$KVM_DEV" ]] || \
+        die "--kvm: $KVM_DEV does not exist (host KVM support missing?)"
+    [[ -r "$KVM_DEV" && -w "$KVM_DEV" ]] || \
+        die "--kvm: no read/write permission on $KVM_DEV (check group/udev rules)"
+    KVM_ARGS=(--dev-bind "$KVM_DEV" /dev/kvm)
 fi
 
 # --- Docker: conflicts, daemon socket, workspace path ---
@@ -228,6 +245,7 @@ if [[ "$DRY_RUN" != "true" ]]; then
     echo "📂  Workspace: $WORKSPACE"
     echo "🔒  System: RO  |  Home: whitelist-only  |  Namespaces: user+pid+ipc"
     [[ "$GPU_ENABLED" == "true" ]] && echo "🎮  GPU: passthrough enabled (NVIDIA + DRM)"
+    [[ "$KVM_ENABLED" == "true" ]] && echo "🖥️  KVM: /dev/kvm passthrough enabled"
     if [[ "$NO_NET" == "true" ]]; then
         echo "🌐  Network: isolated (loopback only)"
     else
@@ -337,6 +355,7 @@ BWRAP_ARGS=(
     "${DATA_BINDS[@]}"
     --proc /proc
     --dev /dev
+    "${KVM_ARGS[@]}"
     "${GPU_ARGS[@]}"
 
     --tmpfs "$REAL_HOME"
@@ -362,6 +381,11 @@ if [[ ${#FORWARDS[@]} -gt 0 ]]; then
 fi
 
 # Warnings go to stderr so they do not mix with command output.
+if [[ "$KVM_ENABLED" == "true" ]]; then
+    echo "WARNING: --kvm passes /dev/kvm into the sandbox." >&2
+    echo "         Guest code runs on the host CPU via the in-kernel hypervisor." >&2
+    echo "         A bug in KVM or QEMU can escape the sandbox and compromise the host kernel." >&2
+fi
 if [[ "$DOCKER_ENABLED" == "true" ]]; then
     if [[ "$DOCKER_ROOTFUL" == "true" ]]; then
         echo "WARNING: --docker is using the ROOTFUL docker daemon ($DOCKER_SOCKET)." >&2

@@ -58,6 +58,31 @@ ok "invalid workspace name fails" test $RC -ne 0
 run --dry-run --gpu "$TMP"
 ok "gpu flag accepted" test $RC -eq 0
 
+# --- kvm ---
+KVMDEV="$TMP/kvmdev"
+: > "$KVMDEV"
+export CATBOX_KVM_DEV="$KVMDEV"
+run --dry-run "$TMP" --kvm
+ok "kvm flag accepted" test $RC -eq 0
+ok "kvm device bound after --dev" has "--dev /dev --dev-bind $KVMDEV /dev/kvm"
+ok "kvm warning" errhas "KVM or QEMU"
+run --help
+ok "help shows kvm" has "--kvm"
+
+CATBOX_KVM_DEV="$TMP/nope"
+run --dry-run "$TMP" --kvm
+ok "kvm missing device fails" test $RC -ne 0
+ok "kvm missing device message" errhas "does not exist"
+
+if [[ $(id -u) -ne 0 ]]; then
+    chmod 000 "$KVMDEV"
+    CATBOX_KVM_DEV="$KVMDEV"
+    run --dry-run "$TMP" --kvm
+    ok "kvm inaccessible device fails" test $RC -ne 0
+    ok "kvm permission message" errhas "no read/write permission"
+fi
+unset CATBOX_KVM_DEV
+
 run --dry-run newws_test-1
 ok "named workspace mounted at same path" has "--bind $HOME/.sandboxes/newws_test-1 $HOME/.sandboxes/newws_test-1"
 ok "dry-run does not create workspace" test ! -e "$HOME/.sandboxes/newws_test-1"

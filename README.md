@@ -9,7 +9,7 @@ A [bubblewrap](https://github.com/containers/bubblewrap) sandbox launcher for co
 ## Usage
 
 ```bash
-catbox [WORKSPACE] [--gpu] [--ro PATH]... [--rw PATH]... [--no-net] [--forward PORT]... [--docker] [--dry-run] [-- COMMAND...]
+catbox [WORKSPACE] [--gpu] [--kvm] [--ro PATH]... [--rw PATH]... [--no-net] [--forward PORT]... [--docker] [--dry-run] [-- COMMAND...]
 ```
 
 | Mode | Example | Description |
@@ -20,6 +20,7 @@ catbox [WORKSPACE] [--gpu] [--ro PATH]... [--rw PATH]... [--no-net] [--forward P
 | Run a command | `catbox -- python script.py` | Run a command in the current directory |
 | Run in named workspace | `catbox dev -- python script.py` | Run a command in `~/.sandboxes/dev` |
 | GPU Support | `catbox --gpu` | Passthrough GPU devices (NVIDIA / DRM) |
+| KVM | `catbox --kvm` | Pass `/dev/kvm` into the sandbox (see warning below) |
 | Extra paths | `catbox --ro ~/data --rw /srv/out` | Mount extra paths read-only / read-write at the same path |
 | Isolated network | `catbox --no-net` | Sandbox only has its own empty loopback |
 | Forward a host port | `catbox --forward 11434` | Reach only host `127.0.0.1:11434` (implies `--no-net`) |
@@ -90,6 +91,18 @@ Details:
 - `~/.docker` is not mounted, so registry credentials and contexts stay out of the sandbox.
 - `docker run -v` paths are resolved by the host daemon. The workspace is mounted at its real path, so `-v "$PWD:/w"` works.
 - Incompatible with `--no-net`/`--forward` (containers have full network access) and with `--ro` (a container can mount the path read-write). catbox exits with an error.
+
+## KVM
+
+`--kvm` binds the host `/dev/kvm` into the sandbox at `/dev/kvm`, allowing hardware virtualization (e.g. `qemu-system-x86_64` with KVM acceleration). QEMU binaries live in the read-only `/usr` mount, so no extra path is needed.
+
+> **Warning:** this lets the sandboxed process run guest code on the host CPU through the in-kernel hypervisor. A bug in KVM or QEMU (device emulation) can escape the sandbox and compromise the host kernel — the sandbox protections do not hold against such an escape. catbox prints a warning to stderr when `--kvm` is used. `--kvm` is meant for agents you trust not to exploit the kernel or QEMU.
+
+Details:
+
+- Requires host KVM support (virtualization enabled in CPU/BIOS and the `kvm` module loaded); catbox exits with an error if `/dev/kvm` is missing.
+- Your user needs read/write access to `/dev/kvm`. Note that `--unshare-user` maps only your primary UID/GID inside the sandbox, so supplementary groups such as `kvm` are not carried through: a `/dev/kvm` restricted to `root:kvm` is not accessible inside the sandbox unless a udev rule makes it world-writable or the device allows your mapped GID.
+- Consider CPU/memory limits: the sandbox sets none, so a single process can spawn many VMs and exhaust host resources.
 
 ## Environment
 
