@@ -4,7 +4,7 @@ set -euo pipefail
 # --- Help ---
 usage() {
     cat <<'EOF'
-Usage: catbox [WORKSPACE] [--gpu] [--kvm] [--ro PATH]... [--rw PATH]...
+Usage: catbox [WORKSPACE] [--gpu] [--kvm] [--x11] [--ro PATH]... [--rw PATH]...
               [--no-net] [--forward PORT]... [--docker] [--dry-run]
               [-- COMMAND...]
 
@@ -16,6 +16,9 @@ Arguments:
   --gpu            Passthrough GPU devices (NVIDIA / DRM) into sandbox
   --kvm            Pass /dev/kvm into sandbox (hardware virtualization;
                    an escape in KVM/QEMU compromises the host kernel)
+  --x11            Expose the host X server (DISPLAY) so X11 apps can open
+                   windows. X11 has no client isolation: sandboxed apps can
+                   read the screen and inject input into other X clients
   --ro PATH        Mount PATH read-only at the same path (repeatable)
   --rw PATH        Mount PATH read-write at the same path (repeatable)
   --no-net         Isolate the network: the sandbox only has its own
@@ -42,6 +45,7 @@ Examples:
   catbox dev -- python script.py      # Run a command in dev workspace
   catbox --gpu -- nvidia-smi          # Run with GPU passthrough
   catbox --kvm -- qemu-system-x86_64   # Run a VM inside the sandbox
+  catbox --x11 -- xterm                # X11 app using the host display
   catbox --ro ~/datasets --rw /srv/out  # Extra read-only / read-write paths
   catbox --forward 11434 -- pi        # Only reach host localhost:11434
   catbox --docker -- docker ps        # Use the host docker daemon
@@ -52,6 +56,7 @@ EOF
 WORKSPACE_INPUT="."
 GPU_ENABLED=false
 KVM_ENABLED=false
+X11_ENABLED=false
 DRY_RUN=false
 NO_NET=false
 DOCKER_ENABLED=false
@@ -65,6 +70,7 @@ while [[ $# -gt 0 ]]; do
         -h|--help) usage; exit 0 ;;
         --gpu) GPU_ENABLED=true; shift ;;
         --kvm) KVM_ENABLED=true; shift ;;
+        --x11) X11_ENABLED=true; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
         --ro|--rw)
             [[ $# -ge 2 && "$2" != -- ]] || die "$1 requires a PATH argument"
@@ -144,6 +150,48 @@ if [[ "$DOCKER_ENABLED" == "true" ]]; then
     fi
     [[ -r "$DOCKER_SOCKET" && -w "$DOCKER_SOCKET" ]] || \
         die "--docker: no read/write permission on $DOCKER_SOCKET (is your user in the docker group?)"
+fi
+
+# --- X11: expose the host X server (opt-in via --x11) ---
+X11_ARGS=()
+X11_AUTH_SRC=
+X11_BANNER=
+if [[ "$X11_ENABLED" == "true" ]]; then
+    [[ -n "${DISPLAY:-}" ]] || \
+        die "--x11: DISPLAY is not set on the host (is an X server running?)"
+    # DISPLAY is [host]:num[.screen]; num is the socket's X number.
+    disp_host="${DISPLAY%%:*}"
+    disp_num="${DISPLAY#*:}"
+    disp_num="${disp_num%%.*}"
+    [[ "$disp_num" =~ ^[0-9]+$ ]] || \
+        die "--x11: cannot parse display number from DISPLAY=$DISPLAY"
+    # CATBOX_X11_SOCKET_DIR exists so tests can run without a host X server.
+    # The sandbox path is always the standard one.
+    X11_SOCKET="${CATBOX_X11_SOCKET_DIR:-/tmp/.X11-unix}/X$disp_num"
+    X11_LINK="/tmp/.X11-unix/X$disp_num"
+    case "$disp_host" in
+        ""|localhost|127.0.0.1|::1|"${HOSTNAME:-}")
+            [[ -S "$X11_SOCKET" ]] || \
+                die "--x11: X server socket $X11_SOCKET not found (DISPLAY=$DISPLAY)"
+            # Read-only bind is enough: connecting to a unix socket only needs
+            # write permission on the socket inode, not a writable mount.
+            X11_ARGS=(--ro-bind "$X11_SOCKET" "$X11_LINK")
+            ;;
+        *)
+            echo "WARNING: --x11: DISPLAY=$DISPLAY names a remote host, no socket is bound." >&2
+            echo "         The sandbox can only reach it if the X server listens on TCP" >&2
+            echo "         and the network is not isolated (--no-net/--forward)." >&2
+            ;;
+    esac
+    # MIT-MAGIC-COOKIE auth: bind the xauth file the session uses, if any.
+    # XAUTHORITY is inherited through the environment, so binding at the same
+    # path keeps it working; ~/.Xauthority is the usual fallback location.
+    if [[ -n "${XAUTHORITY:-}" && "$XAUTHORITY" == /* && -f "$XAUTHORITY" ]]; then
+        X11_AUTH_SRC="$XAUTHORITY"
+    elif [[ -f "$REAL_HOME/.Xauthority" ]]; then
+        X11_AUTH_SRC="$REAL_HOME/.Xauthority"
+    fi
+    X11_BANNER="🖼️  X11: DISPLAY $DISPLAY (auth: ${X11_AUTH_SRC:-none})"
 fi
 
 # --- Validate extra mounts ---
@@ -246,6 +294,7 @@ if [[ "$DRY_RUN" != "true" ]]; then
     echo "🔒  System: RO  |  Home: whitelist-only  |  Namespaces: user+pid+ipc"
     [[ "$GPU_ENABLED" == "true" ]] && echo "🎮  GPU: passthrough enabled (NVIDIA + DRM)"
     [[ "$KVM_ENABLED" == "true" ]] && echo "🖥️  KVM: /dev/kvm passthrough enabled"
+    [[ -n "$X11_BANNER" ]] && echo "$X11_BANNER"
     if [[ "$NO_NET" == "true" ]]; then
         echo "🌐  Network: isolated (loopback only)"
     else
@@ -321,6 +370,9 @@ BIND_ARGS=()
 [[ -d "$REAL_HOME/.opencode" ]] && BIND_ARGS+=(--bind "$REAL_HOME/.opencode" "$REAL_HOME/.opencode")
 [[ -d "$REAL_HOME/.config/opencode" ]] && BIND_ARGS+=(--bind "$REAL_HOME/.config/opencode" "$REAL_HOME/.config/opencode")
 [[ -d "$REAL_HOME/.cache/opencode" ]] && BIND_ARGS+=(--bind "$REAL_HOME/.cache/opencode" "$REAL_HOME/.cache/opencode")
+# X11 auth cookie (only with --x11): bind at the same path so the inherited
+# XAUTHORITY keeps working inside the sandbox.
+[[ -n "$X11_AUTH_SRC" ]] && BIND_ARGS+=(--ro-bind "$X11_AUTH_SRC" "$X11_AUTH_SRC")
 
 if [[ "$NO_NET" == "true" ]]; then
     NET_ARGS=(--unshare-net)
@@ -371,6 +423,7 @@ BWRAP_ARGS=(
     "${DNS_ARGS[@]}"
     "${RUN_ARGS[@]}"
     "${WAYLAND_ARGS[@]}"
+    "${X11_ARGS[@]}"
     "${DATA_BINDS[@]}"
     --proc /proc
     --dev /dev
@@ -414,6 +467,12 @@ if [[ "$DOCKER_ENABLED" == "true" ]]; then
         echo "WARNING: --docker gives the sandbox control of your rootless docker daemon." >&2
         echo "         Containers can mount your real \$HOME and bypass the clean-home isolation." >&2
     fi
+fi
+if [[ "$X11_ENABLED" == "true" ]]; then
+    echo "WARNING: --x11 exposes the host X server to the sandbox." >&2
+    echo "         X11 has no client isolation: sandboxed apps can read the screen and" >&2
+    echo "         keystrokes of every X client on this display and inject input events" >&2
+    echo "         into their windows." >&2
 fi
 
 if [[ "$DRY_RUN" == "true" ]]; then

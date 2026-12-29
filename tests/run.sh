@@ -158,6 +158,80 @@ unset WAYLAND_DISPLAY XDG_RUNTIME_DIR
 run --dry-run "$TMP/wlws"
 ok "no wayland bind without WAYLAND_DISPLAY" hasnt "wayland-0"
 
+# --- x11 (opt-in via --x11) ---
+# Keep the tests independent of the host display environment.
+unset DISPLAY XAUTHORITY
+X11DIR="$TMP/x11unix"; mkdir -p "$X11DIR"
+python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$X11DIR/X9"
+XAUTHFILE="$TMP/xauth"
+: > "$XAUTHFILE"
+FAKEHOME="$TMP/fakehome"; mkdir -p "$FAKEHOME"
+
+run --dry-run "$TMP/ws" --x11
+ok "x11 without DISPLAY fails" test $RC -ne 0
+ok "x11 missing DISPLAY message" errhas "DISPLAY is not set"
+
+export CATBOX_X11_SOCKET_DIR="$X11DIR"
+export DISPLAY=:9
+run --dry-run "$TMP/ws" --x11
+ok "x11 socket bound at standard path" has "--ro-bind $X11DIR/X9 /tmp/.X11-unix/X9"
+ok "x11 warning" errhas "no client isolation"
+ok "x11 socket after --tmpfs /run" has_after_run "--ro-bind $X11DIR/X9 /tmp/.X11-unix/X9"
+
+export DISPLAY=:9.1
+run --dry-run "$TMP/ws" --x11
+ok "x11 screen suffix ignored" has "/tmp/.X11-unix/X9"
+
+export DISPLAY=localhost:9
+run --dry-run "$TMP/ws" --x11
+ok "x11 localhost treated as local" has "--ro-bind $X11DIR/X9 /tmp/.X11-unix/X9"
+
+export DISPLAY=web:9
+run --dry-run "$TMP/ws" --x11
+ok "x11 remote display not bound" hasnt "--ro-bind $X11DIR/X9"
+ok "x11 remote display warns" errhas "names a remote host"
+
+export DISPLAY=:8
+run --dry-run "$TMP/ws" --x11
+ok "x11 missing socket fails" test $RC -ne 0
+ok "x11 missing socket message" errhas "not found"
+
+export DISPLAY=garbage
+run --dry-run "$TMP/ws" --x11
+ok "x11 unparsable display fails" test $RC -ne 0
+
+export DISPLAY=:9
+run --dry-run "$TMP/ws" --x11 --no-net
+ok "x11 works with --no-net" has "--ro-bind $X11DIR/X9 /tmp/.X11-unix/X9"
+
+run --dry-run "$TMP/ws"
+ok "no x11 bind without --x11" hasnt "/tmp/.X11-unix"
+
+run --help
+ok "help shows x11" has "--x11"
+
+# auth cookie handling, with a fake HOME so the real one is never touched
+OLDHOME="$HOME"; export HOME="$FAKEHOME"
+export DISPLAY=:9
+run --dry-run "$TMP/ws" --x11
+ok "no auth file bound when none exists" hasnt ".Xauthority"
+
+: > "$HOME/.Xauthority"
+run --dry-run "$TMP/ws" --x11
+ok "x11 falls back to ~/.Xauthority" has "--ro-bind $FAKEHOME/.Xauthority $FAKEHOME/.Xauthority"
+
+export XAUTHORITY="$XAUTHFILE"
+run --dry-run "$TMP/ws" --x11
+ok "x11 XAUTHORITY wins over ~/.Xauthority" has "--ro-bind $XAUTHFILE $XAUTHFILE"
+ok "x11 XAUTHORITY replaces fallback" hasnt "$FAKEHOME/.Xauthority"
+
+export XAUTHORITY="$TMP/missing-auth"
+run --dry-run "$TMP/ws" --x11
+ok "x11 missing XAUTHORITY falls back" has "--ro-bind $FAKEHOME/.Xauthority $FAKEHOME/.Xauthority"
+unset XAUTHORITY
+export HOME="$OLDHOME"
+unset DISPLAY CATBOX_X11_SOCKET_DIR
+
 # --- network ---
 run --dry-run "$TMP/ws" --no-net
 ok "no-net unshares net" has "--unshare-net"

@@ -9,7 +9,7 @@ A [bubblewrap](https://github.com/containers/bubblewrap) sandbox launcher for co
 ## Usage
 
 ```bash
-catbox [WORKSPACE] [--gpu] [--kvm] [--ro PATH]... [--rw PATH]... [--no-net] [--forward PORT]... [--docker] [--dry-run] [-- COMMAND...]
+catbox [WORKSPACE] [--gpu] [--kvm] [--x11] [--ro PATH]... [--rw PATH]... [--no-net] [--forward PORT]... [--docker] [--dry-run] [-- COMMAND...]
 ```
 
 | Mode | Example | Description |
@@ -21,6 +21,7 @@ catbox [WORKSPACE] [--gpu] [--kvm] [--ro PATH]... [--rw PATH]... [--no-net] [--f
 | Run in named workspace | `catbox dev -- python script.py` | Run a command in `~/.sandboxes/dev` |
 | GPU Support | `catbox --gpu` | Passthrough GPU devices (NVIDIA / DRM) |
 | KVM | `catbox --kvm` | Pass `/dev/kvm` into the sandbox (see warning below) |
+| X11 apps | `catbox --x11 -- xterm` | Expose the host X server so X11 apps can open windows (see warning below) |
 | Extra paths | `catbox --ro ~/data --rw /srv/out` | Mount extra paths read-only / read-write at the same path |
 | Isolated network | `catbox --no-net` | Sandbox only has its own empty loopback |
 | Forward a host port | `catbox --forward 11434` | Reach only host `127.0.0.1:11434` (implies `--no-net`) |
@@ -41,6 +42,7 @@ catbox [WORKSPACE] [--gpu] [--kvm] [--ro PATH]... [--rw PATH]... [--no-net] [--f
 - **Temporary directories** — `/tmp`, `/var/tmp`, `/run` are tmpfs
 - **Network** — shared with the host by default; `--no-net` / `--forward` isolate it (see below)
 - **Wayland** — the compositor socket is exposed read-only when `WAYLAND_DISPLAY` is set (see below)
+- **X11** — opt-in via `--x11`: the X server socket and auth cookie are exposed read-only so X11 apps can open windows (see below)
 
 ## Workspaces
 
@@ -115,6 +117,19 @@ Details:
 - Only the socket is bound (read-only). The rest of `$XDG_RUNTIME_DIR` — D-Bus session bus, PipeWire, systemd user manager, keyring — stays hidden.
 - If `WAYLAND_DISPLAY` is set but the socket is missing or inaccessible, catbox prints a warning to stderr and continues without it.
 - Exposing the socket gives the sandbox access to the host compositor (window creation, clipboard, input/pointer operations allowed by the compositor).
+
+## X11
+
+`--x11` exposes the host X server so X11 apps can open windows in the sandbox. Unlike Wayland, this is opt-in and catbox prints a warning to stderr.
+
+Details:
+
+- The display is taken from the host's `DISPLAY` (e.g. `:0`). catbox binds only the X server's unix socket (`/tmp/.X11-unix/X0`) into the sandbox at the same path, read-only. `DISPLAY` is inherited, so apps work as-is.
+- The auth cookie is taken from `$XAUTHORITY` if it points to an existing file, otherwise from `~/.Xauthority`; it is bound read-only at the same path. Without a cookie, the X server must allow unauthenticated local connections.
+- If `DISPLAY` names a remote host (TCP form like `web:0`), no socket is bound: the sandbox can only reach the server if the X server listens on TCP (`-listen tcp` / `xhost`) and the network is not isolated.
+- Works with `--no-net` / `--forward` — unix sockets are unaffected by the network namespace (TCP-form displays are not).
+
+> **Warning:** X11 has no client isolation. Any sandboxed app that can reach the server can read the screen and keystrokes of every X client on that display and inject input events into their windows. `--x11` is meant for agents you trust not to snoop on or interfere with your desktop session.
 
 ## Environment
 
