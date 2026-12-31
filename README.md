@@ -9,7 +9,7 @@ A [bubblewrap](https://github.com/containers/bubblewrap) sandbox launcher for co
 ## Usage
 
 ```bash
-catbox [WORKSPACE] [--gpu] [--kvm] [--x11] [--ro PATH]... [--rw PATH]... [--no-net] [--forward PORT]... [--docker] [--dry-run] [-- COMMAND...]
+catbox [WORKSPACE] [--gpu] [--kvm] [--usb] [--x11] [--ro PATH]... [--rw PATH]... [--no-net] [--forward PORT]... [--docker] [--dry-run] [-- COMMAND...]
 ```
 
 | Mode | Example | Description |
@@ -21,6 +21,7 @@ catbox [WORKSPACE] [--gpu] [--kvm] [--x11] [--ro PATH]... [--rw PATH]... [--no-n
 | Run in named workspace | `catbox dev -- python script.py` | Run a command in `~/.sandboxes/dev` |
 | GPU Support | `catbox --gpu` | Passthrough GPU devices (NVIDIA / DRM) |
 | KVM | `catbox --kvm` | Pass `/dev/kvm` into the sandbox (see warning below) |
+| USB | `catbox --usb` | Pass the host USB bus into the sandbox, e.g. for `adb` (see warning below) |
 | X11 apps | `catbox --x11 -- xterm` | Expose the host X server so X11 apps can open windows (see warning below) |
 | Extra paths | `catbox --ro ~/data --rw /srv/out` | Mount extra paths read-only / read-write at the same path |
 | Isolated network | `catbox --no-net` | Sandbox only has its own empty loopback |
@@ -106,6 +107,20 @@ Details:
 - Requires host KVM support (virtualization enabled in CPU/BIOS and the `kvm` module loaded); catbox exits with an error if `/dev/kvm` is missing.
 - Your user needs read/write access to `/dev/kvm`. Note that `--unshare-user` maps only your primary UID/GID inside the sandbox, so supplementary groups such as `kvm` are not carried through: a `/dev/kvm` restricted to `root:kvm` is not accessible inside the sandbox unless a udev rule makes it world-writable or the device allows your mapped GID.
 - Consider CPU/memory limits: the sandbox sets none, so a single process can spawn many VMs and exhaust host resources.
+
+## USB
+
+`--usb` binds the host `/dev/bus/usb` into the sandbox, so tools such as `adb` and `lsusb` can reach USB devices. It also binds `/sys` read-only, which `adb` uses to read device serial numbers.
+
+> **Warning:** this is not limited to one device. The sandbox can talk directly to every USB device your user can open, including devices plugged in later. An authorized `adb` connection also gives it a shell on the phone. catbox prints a warning to stderr when `--usb` is used.
+
+Details:
+
+- catbox exits with an error if `/dev/bus/usb` is missing.
+- Your user needs read/write access to the device node. On systemd hosts, udev normally grants this to the logged-in user through an ACL. Access that depends on a supplementary group (e.g. `plugdev`) follows the same caveat as `--kvm`.
+- `~/.android` is not mounted, so `adb` creates a new key in each sandbox and the phone asks for authorization again. Add `--rw ~/.android` to reuse the host key; the sandbox can then read that private key.
+- All `adb` clients share one server on port 5037. With the network shared, a server started in a sandbox without `--usb` also serves the host, which then sees no USB devices. Run `adb kill-server` and start it again on the host or in a `--usb` sandbox.
+- `--usb` is not needed if the `adb` server already runs on the host: the sandbox uses it over the shared network.
 
 ## Wayland
 

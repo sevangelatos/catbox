@@ -87,6 +87,31 @@ if [[ $(id -u) -ne 0 ]]; then
 fi
 unset CATBOX_KVM_DEV
 
+# --- usb ---
+USBDIR="$TMP/usbdir"
+mkdir "$USBDIR"
+export CATBOX_USB_DIR="$USBDIR"
+run --dry-run "$TMP"
+ok "usb off by default" hasnt "/dev/bus/usb"
+ok "no sysfs by default" hasnt "--ro-bind /sys /sys"
+run --dry-run "$TMP" --usb
+ok "usb flag accepted" test $RC -eq 0
+ok "usb bus and sysfs bound after --dev" has "--dev /dev --dev-bind $USBDIR /dev/bus/usb --ro-bind /sys /sys"
+ok "usb warning" errhas "every USB device"
+run --dry-run "$TMP" --usb --gpu
+ok "usb with gpu binds bus" has "--dev-bind $USBDIR /dev/bus/usb"
+ok "usb with gpu binds sysfs" has "--ro-bind /sys /sys"
+REST="${OUT#*--ro-bind /sys /sys}"
+ok "usb with gpu binds sysfs once" test "${REST#*--ro-bind /sys /sys}" = "$REST"
+run --help
+ok "help shows usb" has "--usb"
+
+CATBOX_USB_DIR="$TMP/nope"
+run --dry-run "$TMP" --usb
+ok "usb missing bus fails" test $RC -ne 0
+ok "usb missing bus message" errhas "does not exist"
+unset CATBOX_USB_DIR
+
 run --dry-run newws_test-1
 ok "named workspace mounted at same path" has "--bind $HOME/.sandboxes/newws_test-1 $HOME/.sandboxes/newws_test-1"
 ok "dry-run does not create workspace" test ! -e "$HOME/.sandboxes/newws_test-1"

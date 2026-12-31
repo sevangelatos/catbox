@@ -4,8 +4,8 @@ set -euo pipefail
 # --- Help ---
 usage() {
     cat <<'EOF'
-Usage: catbox [WORKSPACE] [--gpu] [--kvm] [--x11] [--ro PATH]... [--rw PATH]...
-              [--no-net] [--forward PORT]... [--docker] [--dry-run]
+Usage: catbox [WORKSPACE] [--gpu] [--kvm] [--usb] [--x11] [--ro PATH]...
+              [--rw PATH]... [--no-net] [--forward PORT]... [--docker] [--dry-run]
               [-- COMMAND...]
 
 Launch a bubblewrap sandbox for a coding agent.
@@ -16,6 +16,8 @@ Arguments:
   --gpu            Passthrough GPU devices (NVIDIA / DRM) into sandbox
   --kvm            Pass /dev/kvm into sandbox (hardware virtualization;
                    an escape in KVM/QEMU compromises the host kernel)
+  --usb            Pass the host USB bus (/dev/bus/usb) into sandbox, e.g.
+                   for adb. Exposes every USB device your user can open
   --x11            Expose the host X server (DISPLAY) so X11 apps can open
                    windows. X11 has no client isolation: sandboxed apps can
                    read the screen and inject input into other X clients
@@ -45,6 +47,7 @@ Examples:
   catbox dev -- python script.py      # Run a command in dev workspace
   catbox --gpu -- nvidia-smi          # Run with GPU passthrough
   catbox --kvm -- qemu-system-x86_64   # Run a VM inside the sandbox
+  catbox --usb --rw ~/.android        # adb over USB, keeping the host adb key
   catbox --x11 -- xterm                # X11 app using the host display
   catbox --ro ~/datasets --rw /srv/out  # Extra read-only / read-write paths
   catbox --forward 11434 -- pi        # Only reach host localhost:11434
@@ -56,6 +59,7 @@ EOF
 WORKSPACE_INPUT="."
 GPU_ENABLED=false
 KVM_ENABLED=false
+USB_ENABLED=false
 X11_ENABLED=false
 DRY_RUN=false
 NO_NET=false
@@ -70,6 +74,7 @@ while [[ $# -gt 0 ]]; do
         -h|--help) usage; exit 0 ;;
         --gpu) GPU_ENABLED=true; shift ;;
         --kvm) KVM_ENABLED=true; shift ;;
+        --usb) USB_ENABLED=true; shift ;;
         --x11) X11_ENABLED=true; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
         --ro|--rw)
@@ -124,6 +129,20 @@ if [[ "$KVM_ENABLED" == "true" ]]; then
     [[ -r "$KVM_DEV" && -w "$KVM_DEV" ]] || \
         die "--kvm: no read/write permission on $KVM_DEV (check group/udev rules)"
     KVM_ARGS=(--dev-bind "$KVM_DEV" /dev/kvm)
+fi
+
+# --- USB: bus directory and sysfs ---
+# Bind the whole directory, not single nodes: a device gets a new node each
+# time it is plugged in. sysfs provides serial numbers and descriptors.
+# CATBOX_USB_DIR exists so tests can run without a host USB bus.
+USB_DIR="${CATBOX_USB_DIR:-/dev/bus/usb}"
+USB_ARGS=()
+if [[ "$USB_ENABLED" == "true" ]]; then
+    [[ -d "$USB_DIR" ]] || \
+        die "--usb: $USB_DIR does not exist (no USB support on this host?)"
+    USB_ARGS=(--dev-bind "$USB_DIR" /dev/bus/usb)
+    # --gpu already binds /sys.
+    [[ "$GPU_ENABLED" == "true" ]] || USB_ARGS+=(--ro-bind /sys /sys)
 fi
 
 # --- Docker: conflicts, daemon socket, workspace path ---
@@ -294,6 +313,7 @@ if [[ "$DRY_RUN" != "true" ]]; then
     echo "🔒  System: RO  |  Home: whitelist-only  |  Namespaces: user+pid+ipc"
     [[ "$GPU_ENABLED" == "true" ]] && echo "🎮  GPU: passthrough enabled (NVIDIA + DRM)"
     [[ "$KVM_ENABLED" == "true" ]] && echo "🖥️  KVM: /dev/kvm passthrough enabled"
+    [[ "$USB_ENABLED" == "true" ]] && echo "🔗  USB: /dev/bus/usb passthrough enabled"
     [[ -n "$X11_BANNER" ]] && echo "$X11_BANNER"
     if [[ "$NO_NET" == "true" ]]; then
         echo "🌐  Network: isolated (loopback only)"
@@ -428,6 +448,7 @@ BWRAP_ARGS=(
     --proc /proc
     --dev /dev
     "${KVM_ARGS[@]}"
+    "${USB_ARGS[@]}"
     "${GPU_ARGS[@]}"
 
     --tmpfs "$REAL_HOME"
@@ -457,6 +478,11 @@ if [[ "$KVM_ENABLED" == "true" ]]; then
     echo "WARNING: --kvm passes /dev/kvm into the sandbox." >&2
     echo "         Guest code runs on the host CPU via the in-kernel hypervisor." >&2
     echo "         A bug in KVM or QEMU can escape the sandbox and compromise the host kernel." >&2
+fi
+if [[ "$USB_ENABLED" == "true" ]]; then
+    echo "WARNING: --usb passes the host USB bus into the sandbox." >&2
+    echo "         The sandbox can talk directly to every USB device your user can open," >&2
+    echo "         including devices plugged in later (phones over adb, security keys, ...)." >&2
 fi
 if [[ "$DOCKER_ENABLED" == "true" ]]; then
     if [[ "$DOCKER_ROOTFUL" == "true" ]]; then
